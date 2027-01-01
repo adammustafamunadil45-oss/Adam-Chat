@@ -40,6 +40,7 @@ final FlutterLocalNotificationsPlugin _localNotifications =
 // Pending call action queued when app opens from a killed-state notification tap
 Map<String, String>? _pendingCallAction;
 void Function(Map<String, String> action)? _onCallActionDispatch;
+const MethodChannel _nativeCallChannel = MethodChannel('adam_chat/native_call');
 
 int _notifIdFromMessageId(String messageId) => messageId.hashCode & 0x7fffffff;
 
@@ -101,7 +102,7 @@ Future<void> _showWhatsAppStyleIncomingCall(Map<String, dynamic> data) async {
     handle: isVideo ? 'مكالمة فيديو واردة' : 'مكالمة صوتية واردة',
     type: isVideo ? 1 : 0,
     duration: 45000,
-    textAccept: isVideo ? 'إجابة فيديو' : 'إجابة',
+    textAccept: isVideo ? 'قبول فيديو' : 'قبول',
     textDecline: 'رفض',
     extra: data,
     android: const AndroidParams(
@@ -173,6 +174,15 @@ Future<void> main() async {
     if (kind == 'incoming_call') {
       event.preventDefault();
       await _showWhatsAppStyleIncomingCall(data);
+      return;
+    }
+
+    if (kind == 'cancel_call_notification') {
+      event.preventDefault();
+      final callId = (data['callId'] ?? '').toString();
+      if (callId.isNotEmpty) {
+        await FlutterCallkitIncoming.endCall(callId);
+      }
       return;
     }
 
@@ -260,6 +270,35 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
     Permission.notification.request();
     _onCallActionDispatch = _dispatchToWeb;
     _listenToCallKitEvents();
+    _listenToNativeCallChannel();
+  }
+
+  Future<void> _listenToNativeCallChannel() async {
+    _nativeCallChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onCallAction' && call.arguments is Map) {
+        final args = Map<Object?, Object?>.from(call.arguments as Map);
+        final action = (args['action'] ?? 'open').toString();
+        final callId = (args['callId'] ?? '').toString();
+        final chatId = (args['chatId'] ?? '').toString();
+        if (callId.isNotEmpty) {
+          _dispatchToWeb({'action': action, 'callId': callId, 'chatId': chatId});
+        }
+      }
+    });
+    try {
+      final initial = await _nativeCallChannel.invokeMethod<dynamic>('getInitialCallAction');
+      if (initial is Map) {
+        final args = Map<Object?, Object?>.from(initial);
+        final action = (args['action'] ?? 'open').toString();
+        final callId = (args['callId'] ?? '').toString();
+        final chatId = (args['chatId'] ?? '').toString();
+        if (callId.isNotEmpty) {
+          _dispatchToWeb({'action': action, 'callId': callId, 'chatId': chatId});
+        }
+      }
+    } catch (_) {
+      // Ignore on older builds without native_call channel
+    }
   }
 
   void _sendKbEvent(String type, {String text = ''}) {
@@ -465,6 +504,7 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
                           final uid = args.first.toString().trim();
                           if (uid.isNotEmpty) {
                             await OneSignal.login(uid);
+                            await OneSignal.User.pushSubscription.optIn();
                           }
                         }
                         return {'ok': true};
@@ -508,57 +548,4 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
                     return true;
                   },
                   onPermissionRequest: (controller, request) async {
-                    return PermissionResponse(
-                      resources: request.resources,
-                      action: PermissionResponseAction.GRANT,
-                    );
-                  },
-                ),
-              ),
-              if (_showNativeKeyboard)
-                AdamChatNativeKeyboard(
-                  hasText: _nativeKbHasText,
-                  onInsert: (text) => _sendKbEvent('insert', text: text),
-                  onBackspace: () => _sendKbEvent('backspace'),
-                  onSend: () => _sendKbEvent('send'),
-                  onClose: () {
-                    setState(() => _showNativeKeyboard = false);
-                    _sendKbEvent('close');
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class AdamChatNativeKeyboard extends StatefulWidget {
-  final bool hasText;
-  final void Function(String text) onInsert;
-  final VoidCallback onBackspace;
-  final VoidCallback onSend;
-  final VoidCallback onClose;
-
-  const AdamChatNativeKeyboard({
-    super.key,
-    required this.hasText,
-    required this.onInsert,
-    required this.onBackspace,
-    required this.onSend,
-    required this.onClose,
-  });
-
-  @override
-  State<AdamChatNativeKeyboard> createState() => _AdamChatNativeKeyboardState();
-}
-
-class _AdamChatNativeKeyboardState extends State<AdamChatNativeKeyboard> {
-  String _layout = 'ar'; // 'ar' | 'en' | 'num'
-  bool _shift = false;
-  Timer? _delayTimer;
-  Timer? _repeatTimer;
-
-  static const List<String> _quickItems = [
-    'أ', 'إ', 'آ', '؟', '!', '😀', '😂', '❤️', '🔥', '👍', '
+      
