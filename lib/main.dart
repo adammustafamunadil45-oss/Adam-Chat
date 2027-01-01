@@ -20,6 +20,15 @@ const String kGoogleServerClientId =
 const String kChromeMobileUA =
     'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
+const SystemUiOverlayStyle kEdgeToEdgeOverlay = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.light,
+);
+
 final GoogleSignIn _googleSignIn = GoogleSignIn(
   scopes: const ['email', 'profile'],
   serverClientId: kGoogleServerClientId,
@@ -28,7 +37,51 @@ final GoogleSignIn _googleSignIn = GoogleSignIn(
 final FlutterLocalNotificationsPlugin _localNotifications =
     FlutterLocalNotificationsPlugin();
 
+Map<String, String>? _pendingCallAction;
+void Function(Map<String, String> action)? _onCallActionDispatch;
+
 int _notifIdFromMessageId(String messageId) => messageId.hashCode & 0x7fffffff;
+
+Future<void> _setupNotificationChannels() async {
+  final androidPlugin = _localNotifications
+      .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+  if (androidPlugin == null) return;
+
+  await androidPlugin.createNotificationChannel(
+    const AndroidNotificationChannel(
+      'adam_chat_messages',
+      'رسائل Adam Chat',
+      description: 'إشعارات الرسائل الجديدة في Adam Chat بصوت مخصص',
+      importance: Importance.high,
+      playSound: true,
+      sound: RawResourceAndroidNotificationSound('custom_sound_1'),
+      enableVibration: true,
+    ),
+  );
+
+  await androidPlugin.createNotificationChannel(
+    const AndroidNotificationChannel(
+      'adam_chat_calls',
+      'مكالمات Adam Chat الواردة',
+      description: 'تنبيهات المكالمات الصوتية والفيديو الواردة مع أزرار قبول ورفض',
+      importance: Importance.max,
+      playSound: true,
+      enableVibration: true,
+    ),
+  );
+}
+
+void _emitCallAction(String action, String callId, String chatId) {
+  if (callId.isEmpty) return;
+  final payload = {'action': action, 'callId': callId, 'chatId': chatId};
+  final listener = _onCallActionDispatch;
+  if (listener != null) {
+    listener(payload);
+  } else {
+    _pendingCallAction = payload;
+  }
+}
 
 Future<void> _showWhatsAppStyleIncomingCall(Map<String, dynamic> data) async {
   final callId = (data['callId'] ?? '').toString();
@@ -57,8 +110,8 @@ Future<void> _showWhatsAppStyleIncomingCall(Map<String, dynamic> data) async {
       backgroundColor: '#0b141a',
       actionColor: '#10b981',
       textColor: '#ffffff',
-      incomingCallNotificationChannelName: 'المكالمات الواردة',
-      missedCallNotificationChannelName: 'مكالمات فائتة',
+      incomingCallNotificationChannelName: 'مكالمات Adam Chat الواردة',
+      missedCallNotificationChannelName: 'مكالمات Adam Chat الفائتة',
       isShowFullLockedScreen: true,
     ),
   );
@@ -66,23 +119,46 @@ Future<void> _showWhatsAppStyleIncomingCall(Map<String, dynamic> data) async {
   await FlutterCallkitIncoming.showCallkitIncoming(params);
 }
 
+Future<void> _showNamedMessageNotification({
+  required String title,
+  required String body,
+  required String messageId,
+}) async {
+  final notifId = messageId.isNotEmpty
+      ? _notifIdFromMessageId(messageId)
+      : DateTime.now().millisecondsSinceEpoch & 0x7fffffff;
+
+  const androidDetails = AndroidNotificationDetails(
+    'adam_chat_messages',
+    'رسائل Adam Chat',
+    channelDescription: 'إشعارات الرسائل الجديدة في Adam Chat بصوت مخصص',
+    icon: 'ic_stat_onesignal_default',
+    color: Color(0xFF7C3AED),
+    importance: Importance.high,
+    priority: Priority.high,
+    playSound: true,
+    sound: RawResourceAndroidNotificationSound('custom_sound_1'),
+  );
+
+  await _localNotifications.show(
+    notifId,
+    title,
+    body,
+    const NotificationDetails(android: androidDetails),
+  );
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      systemNavigationBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-      systemNavigationBarIconBrightness: Brightness.light,
-    ),
-  );
+  SystemChrome.setSystemUIOverlayStyle(kEdgeToEdgeOverlay);
 
   const initSettings = InitializationSettings(
-    android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+    android: AndroidInitializationSettings('@drawable/ic_stat_onesignal_default'),
   );
   await _localNotifications.initialize(initSettings);
+  await _setupNotificationChannels();
 
   OneSignal.initialize(kOneSignalAppId);
   await OneSignal.Notifications.requestPermission(true);
@@ -108,7 +184,40 @@ Future<void> main() async {
       return;
     }
 
+    final title = (event.notification.title ?? 'Adam Chat').trim();
+    final body = (event.notification.body ?? '').trim();
+    final messageId = (data['messageId'] ?? '').toString();
+    if (body.isNotEmpty) {
+      event.preventDefault();
+      await _showNamedMessageNotification(
+        title: title.isNotEmpty ? title : 'Adam Chat',
+        body: body,
+        messageId: messageId,
+      );
+      return;
+    }
+
     event.notification.display();
+  });
+
+  OneSignal.Notifications.addClickListener((event) {
+    final data = Map<String, dynamic>.from(
+      event.notification.additionalData ?? const {},
+    );
+    final kind = (data['kind'] ?? '').toString();
+    final callId = (data['callId'] ?? '').toString();
+    final chatId = (data['chatId'] ?? '').toString();
+    final actionId = (event.result.actionId ?? '').toString().toLowerCase();
+
+    if (kind == 'incoming_call' || callId.isNotEmpty) {
+      if (actionId.contains('reject') || actionId.contains('decline')) {
+        _emitCallAction('reject', callId, chatId);
+      } else if (actionId.contains('accept') || actionId.contains('answer')) {
+        _emitCallAction('accept', callId, chatId);
+      } else {
+        _emitCallAction('open', callId, chatId);
+      }
+    }
   });
 
   runApp(const AdamChatApp());
@@ -139,12 +248,35 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
   InAppWebViewController? _webController;
   StreamSubscription<CallEvent?>? _callSub;
   bool _popupOpen = false;
+  bool _webReady = false;
 
   @override
   void initState() {
     super.initState();
     Permission.notification.request();
+    _onCallActionDispatch = _dispatchToWeb;
     _listenToCallKitEvents();
+  }
+
+  void _dispatchToWeb(Map<String, String> payload) {
+    if (!_webReady || _webController == null) {
+      _pendingCallAction = payload;
+      return;
+    }
+    final safeAction = jsonEncode(payload['action'] ?? 'open');
+    final safeCallId = jsonEncode(payload['callId'] ?? '');
+    final safeChatId = jsonEncode(payload['chatId'] ?? '');
+    _webController?.evaluateJavascript(
+      source:
+          "window.dispatchEvent(new CustomEvent('adam-call-action',{detail:{action:$safeAction,callId:$safeCallId,chatId:$safeChatId}}));",
+    );
+  }
+
+  void _flushPendingCallAction() {
+    final pending = _pendingCallAction;
+    if (pending == null) return;
+    _pendingCallAction = null;
+    _dispatchToWeb(pending);
   }
 
   void _listenToCallKitEvents() {
@@ -158,19 +290,9 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
       if (callId.isEmpty) return;
 
       if (event.event == Event.actionCallAccept) {
-        final safeCallId = jsonEncode(callId);
-        final safeChatId = jsonEncode(chatId);
-        _webController?.evaluateJavascript(
-          source:
-              "window.dispatchEvent(new CustomEvent('adam-call-action',{detail:{action:'accept',callId:$safeCallId,chatId:$safeChatId}}));",
-        );
+        _dispatchToWeb({'action': 'accept', 'callId': callId, 'chatId': chatId});
       } else if (event.event == Event.actionCallDecline) {
-        final safeCallId = jsonEncode(callId);
-        final safeChatId = jsonEncode(chatId);
-        _webController?.evaluateJavascript(
-          source:
-              "window.dispatchEvent(new CustomEvent('adam-call-action',{detail:{action:'reject',callId:$safeCallId,chatId:$safeChatId}}));",
-        );
+        _dispatchToWeb({'action': 'reject', 'callId': callId, 'chatId': chatId});
       }
     });
   }
@@ -247,29 +369,31 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
 
   @override
   void dispose() {
+    if (_onCallActionDispatch == _dispatchToWeb) {
+      _onCallActionDispatch = null;
+    }
     _callSub?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final topPad = MediaQuery.of(context).padding.top;
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final canGoBack = await _webController?.canGoBack() ?? false;
-        if (canGoBack) {
-          await _webController?.goBack();
-        } else {
-          await SystemNavigator.pop();
-        }
-      },
-      child: Scaffold(
-        backgroundColor: const Color(0xFF04060D),
-        body: Padding(
-          padding: EdgeInsets.only(top: topPad),
-          child: InAppWebView(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: kEdgeToEdgeOverlay,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop) return;
+          final canGoBack = await _webController?.canGoBack() ?? false;
+          if (canGoBack) {
+            await _webController?.goBack();
+          } else {
+            await SystemNavigator.pop();
+          }
+        },
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: InAppWebView(
             initialUrlRequest: URLRequest(url: WebUri(kAdamChatUrl)),
             initialSettings: InAppWebViewSettings(
               javaScriptEnabled: true,
@@ -289,6 +413,25 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
             ),
             onWebViewCreated: (controller) {
               _webController = controller;
+              controller.addJavaScriptHandler(
+                handlerName: 'loginOneSignal',
+                callback: (args) async {
+                  if (args.isNotEmpty) {
+                    final uid = args.first.toString().trim();
+                    if (uid.isNotEmpty) {
+                      await OneSignal.login(uid);
+                    }
+                  }
+                  return {'ok': true};
+                },
+              );
+              controller.addJavaScriptHandler(
+                handlerName: 'logoutOneSignal',
+                callback: (_) async {
+                  await OneSignal.logout();
+                  return {'ok': true};
+                },
+              );
               controller.addJavaScriptHandler(
                 handlerName: 'nativeGoogleSignIn',
                 callback: (_) async {
@@ -310,6 +453,10 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
                   }
                 },
               );
+            },
+            onLoadStop: (_, __) {
+              _webReady = true;
+              _flushPendingCallAction();
             },
             onCreateWindow: (controller, createWindowAction) async {
               unawaited(_openInAppAuthPopup(createWindowAction));
