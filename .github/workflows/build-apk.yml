@@ -1,4 +1,4 @@
-name: Build Adam Chat APK
+name: Build Adam Chat Android APK
 
 on:
   push:
@@ -6,14 +6,13 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -22,146 +21,364 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.27.4'
           channel: 'stable'
 
-      - name: Create Android platform files
-        run: flutter create . --platforms=android --org com.adamchat --project-name adam_chat_flutter
-
-      - name: Set Adam Chat Icons & Sound
+      - name: Bootstrap Android project & native lock-screen incoming calls
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq librsvg2-bin imagemagick >/dev/null
+          flutter create --org com.adamchat --project-name adam_chat_flutter --platforms android .
 
-          if [ -f "icon.png" ]; then
-            for pair in "mipmap-mdpi:48" "mipmap-hdpi:72" "mipmap-xhdpi:96" "mipmap-xxhdpi:144" "mipmap-xxxhdpi:192"; do
-              folder="${pair%%:*}"
-              size="${pair##*:}"
-              mkdir -p "android/app/src/main/res/$folder"
-              convert icon.png -resize "${size}x${size}!" "android/app/src/main/res/$folder/ic_launcher.png"
-            done
-          else
-            cat > /tmp/adam_icon.svg << 'EOF'
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-            <defs>
-              <linearGradient id="purpleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#9333ea" />
-                <stop offset="50%" stop-color="#7c3aed" />
-                <stop offset="100%" stop-color="#6366f1" />
-              </linearGradient>
-            </defs>
-            <rect x="0" y="0" width="512" height="512" fill="url(#purpleGrad)" />
-            <path d="M256 128 C175.37 128 110 185.26 110 256 C110 293.44 128.2 326.68 157.17 349.52 C152.02 368.18 141.6 384.62 141.25 385.19 C138.86 389.02 139.69 394.04 143.19 396.91 C146.69 399.78 151.78 399.64 155.12 396.58 C185.39 368.9 220.89 368.21 237.28 368.79 C243.43 368.93 249.67 369 256 369 C336.63 369 402 311.74 402 241 C402 170.26 336.63 128 256 128 Z" fill="none" stroke="#ffffff" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          EOF
-            for pair in "mipmap-mdpi:48" "mipmap-hdpi:72" "mipmap-xhdpi:96" "mipmap-xxhdpi:144" "mipmap-xxxhdpi:192"; do
-              folder="${pair%%:*}"
-              size="${pair##*:}"
-              mkdir -p "android/app/src/main/res/$folder"
-              rsvg-convert -w "$size" -h "$size" /tmp/adam_icon.svg -o "android/app/src/main/res/$folder/ic_launcher.png"
-            done
-          fi
-
-          # White chat bubble status bar icon (replaces OneSignal paper plane)
-          cat > /tmp/adam_stat_icon.svg << 'EOF'
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-            <path d="M48 16 C27.5 16 12 29.5 12 46.5 C12 56.2 16.9 64.9 24.7 70.6 C23.3 75.5 20.6 79.8 20.5 79.9 C19.8 81 20.1 82.4 21.1 83.2 C22.1 84 23.6 83.9 24.5 83.1 C32.3 76 41.3 75.8 45.6 76 C46.4 76 47.2 76 48 76 C68.5 76 84 62.5 84 45.5 C84 28.5 68.5 16 48 16 Z" fill="#ffffff"/>
-          </svg>
-          EOF
-          for pair in "drawable-mdpi:24" "drawable-hdpi:36" "drawable-xhdpi:48" "drawable-xxhdpi:72" "drawable-xxxhdpi:96"; do
-            folder="${pair%%:*}"
-            size="${pair##*:}"
-            mkdir -p "android/app/src/main/res/$folder"
-            rsvg-convert -w "$size" -h "$size" /tmp/adam_stat_icon.svg -o "android/app/src/main/res/$folder/ic_stat_onesignal_default.png"
-          done
-
-          mkdir -p android/app/src/main/res/raw
-          if [ -f "custom_sound_1.mp3" ]; then
-            cp custom_sound_1.mp3 android/app/src/main/res/raw/custom_sound_1.mp3
-          else
-            curl -fsSL "https://ais-pre-vbjtpeobjqnrbhuqhxaz3c-474035941835.europe-west2.run.app/sounds/custom_sound_1.mp3" -o android/app/src/main/res/raw/custom_sound_1.mp3 || true
-          fi
-
-      - name: Configure Android Edge-to-Edge, Name & Permissions
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/android:label="[^"]*"/android:label="Adam Chat"/' "$MANIFEST"
           python3 - << 'PY'
-          import os
-          p = "android/app/src/main/AndroidManifest.xml"
-          with open(p, "r", encoding="utf-8") as f:
-              txt = f.read()
-          perms = [
-              "android.permission.INTERNET",
-              "android.permission.CAMERA",
-              "android.permission.RECORD_AUDIO",
-              "android.permission.MODIFY_AUDIO_SETTINGS",
-              "android.permission.POST_NOTIFICATIONS",
-              "android.permission.USE_FULL_SCREEN_INTENT",
-              "android.permission.FOREGROUND_SERVICE",
-              "android.permission.VIBRATE",
-              "android.permission.WAKE_LOCK",
-          ]
-          inject = "\n".join(
-              f'    <uses-permission android:name="{perm}"/>'
-              for perm in perms if perm not in txt
-          )
-          if inject:
-              txt = txt.replace("<application", inject + "\n    <application", 1)
-          if "com.onesignal.NotificationAccentColor.DEFAULT" not in txt:
-              meta = '        <meta-data android:name="com.onesignal.NotificationAccentColor.DEFAULT" android:value="FF7C3AED"/>\n    </application>'
-              txt = txt.replace("</application>", meta, 1)
-          with open(p, "w", encoding="utf-8") as f:
-              f.write(txt)
+          import os, re, urllib.request, zlib, struct, math, textwrap
 
-          # Force true edge-to-edge even behind camera punch-hole cutout (no black top bar)
-          for sp in [
-              "android/app/src/main/res/values/styles.xml",
-              "android/app/src/main/res/values-night/styles.xml",
-              "android/app/src/main/res/values-v31/styles.xml",
-          ]:
-              if not os.path.exists(sp):
-                  continue
-              with open(sp, "r", encoding="utf-8") as f:
-                  s = f.read()
-              items = []
-              if "windowLayoutInDisplayCutoutMode" not in s:
-                  items.append('        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>')
-              if "statusBarColor" not in s:
-                  items.append('        <item name="android:statusBarColor">@android:color/transparent</item>')
-              if "navigationBarColor" not in s:
-                  items.append('        <item name="android:navigationBarColor">@android:color/transparent</item>')
-              if items:
-                  idx = s.rfind("</style>")
-                  if idx != -1:
-                      s = s[:idx] + "\n".join(items) + "\n    " + s[idx:]
-                      with open(sp, "w", encoding="utf-8") as f:
-                          f.write(s)
-          PY
+          pkg_dir = 'android/app/src/main/kotlin/com/adamchat/adam_chat_flutter'
+          os.makedirs(pkg_dir, exist_ok=True)
+          os.makedirs('android/app/src/main/res/raw', exist_ok=True)
 
-      - name: Get packages
-        run: flutter pub get
+          # 1. Download custom notification sound (fallback to synthesized WAV if unreachable)
+          sound_path = 'android/app/src/main/res/raw/custom_sound_1.mp3'
+          if not os.path.exists(sound_path):
+              try:
+                  urllib.request.urlretrieve(
+                      'https://ais-pre-vbjtpeobjqnrbhuqhxaz3c-474035941835.europe-west2.run.app/sounds/custom_sound_1.mp3',
+                      sound_path
+                  )
+              except Exception:
+                  wav_path = 'android/app/src/main/res/raw/custom_sound_1.wav'
+                  sr = 22050
+                  samples = bytearray()
+                  for i in range(int(sr * 0.45)):
+                      t = i / sr
+                      env = math.exp(-t * 7.0)
+                      val = int(16000 * env * (0.6 * math.sin(2 * math.pi * 880 * t) + 0.4 * math.sin(2 * math.pi * 1320 * t)))
+                      samples += struct.pack('<h', max(-32767, min(32767, val)))
+                  with open(wav_path, 'wb') as f:
+                      f.write(b'RIFF' + struct.pack('<I', 36 + len(samples)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, sr, sr * 2, 2, 16) + b'data' + struct.pack('<I', len(samples)) + samples)
 
-      - name: Build APK
-        run: flutter build apk --release
+          # 2. PNG encoder helper for HD Adam Chat launcher icon & white status-bar bubble icon
+          def save_png(path, w, h, rgba_bytes):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              def chunk(tag, data):
+                  return struct.pack('!I', len(data)) + tag + data + struct.pack('!I', zlib.crc32(tag + data) & 0xffffffff)
+              raw = bytearray()
+              stride = w * 4
+              for y in range(h):
+                  raw.append(0)
+                  raw.extend(rgba_bytes[y * stride:(y + 1) * stride])
+              ihdr = struct.pack('!IIBBBBB', w, h, 8, 6, 0, 0, 0)
+              with open(path, 'wb') as f:
+                  f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(bytes(raw), 9)) + chunk(b'IEND', b''))
 
-      - name: Print APK SHA-1 for Firebase Google Sign-In
-        run: |
-          SHA1=""
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)
-          if [ -n "$APKSIGNER" ]; then
-            SHA1=$("$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk 2>/dev/null | grep -i "SHA-1 digest" | head -n1 | sed 's/.*digest:[[:space:]]*//' | tr '[:lower:]' '[:upper:]' | sed 's/\(..\)/\1:/g; s/:$//' || true)
-          fi
-          if [ -z "$SHA1" ]; then
-            SHA1=$(keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk 2>/dev/null | grep -i "SHA1:" | head -n1 | sed 's/.*SHA1:[[:space:]]*//' || true)
-          fi
-          echo "### Firebase Android Google Sign-In Info" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Package name: \`com.adamchat.adam_chat_flutter\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- SHA-1: \`${SHA1:-unavailable}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "SHA-1 = ${SHA1:-unavailable}"
+          def in_bubble_stroke(nx, ny):
+              ex, ey = nx / 0.56, (ny + 0.04) / 0.46
+              d_ell = math.sqrt(ex * ex + ey * ey)
+              in_tail = (-0.52 <= nx <= -0.18) and (0.28 <= ny <= 0.62) and abs((ny - 0.30) + 1.05 * (nx + 0.22)) < 0.09
+              on_ring = abs(d_ell - 1.0) <= 0.14 and not (nx < -0.18 and ny > 0.26)
+              return on_ring or in_tail
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Adam-Chat-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          def make_launcher_icon(size):
+              buf = bytearray(size * size * 4)
+              for y in range(size):
+                  for x in range(size):
+                      nx = (x + 0.5) / size * 2.0 - 1.0
+                      ny = (y + 0.5) / size * 2.0 - 1.0
+                      ax, ay = max(0.0, abs(nx) - 0.68), max(0.0, abs(ny) - 0.68)
+                      rc = math.sqrt(ax * ax + ay * ay)
+                      if rc > 0.30:
+                          continue
+                      t = max(0.0, min(1.0, (nx + ny + 2.0) / 4.0))
+                      r = int(139 + (91 - 139) * t)
+                      g = int(92 + (33 - 92) * t)
+                      b = int(246 + (182 - 246) * t)
+                      if in_bubble_stroke(nx, ny):
+                          r, g, b = 255, 255, 255
+                      idx = (y * size + x) * 4
+                      buf[idx:idx+4] = bytes([r, g, b, 255])
+              return bytes(buf)
+
+          def make_status_icon(size):
+              buf = bytearray(size * size * 4)
+              for y in range(size):
+                  for x in range(size):
+                      nx = (x + 0.5) / size * 2.0 - 1.0
+                      ny = (y + 0.5) / size * 2.0 - 1.0
+                      if in_bubble_stroke(nx * 0.92, ny * 0.92):
+                          idx = (y * size + x) * 4
+                          buf[idx:idx+4] = b'\xff\xff\xff\xff'
+              return bytes(buf)
+
+          for folder, sz in [('mipmap-mdpi', 48), ('mipmap-hdpi', 72), ('mipmap-xhdpi', 96), ('mipmap-xxhdpi', 144), ('mipmap-xxxhdpi', 192)]:
+              png = make_launcher_icon(sz)
+              save_png(f'android/app/src/main/res/{folder}/ic_launcher.png', sz, sz, png)
+              save_png(f'android/app/src/main/res/{folder}/ic_launcher_round.png', sz, sz, png)
+
+          for folder, sz in [('drawable-mdpi', 24), ('drawable-hdpi', 36), ('drawable-xhdpi', 48), ('drawable-xxhdpi', 72), ('drawable-xxxhdpi', 96)]:
+              save_png(f'android/app/src/main/res/{folder}/ic_stat_onesignal_default.png', sz, sz, make_status_icon(sz))
+
+          def write_kt(filename, content):
+              with open(f'{pkg_dir}/{filename}', 'w', encoding='utf-8') as fh:
+                  fh.write(textwrap.dedent(content).lstrip('\n'))
+
+          # 3. Write native Android Kotlin files for background & killed-state full-screen calls
+          write_kt('NotificationServiceExtension.kt', '''
+              package com.adamchat.adam_chat_flutter
+
+              import android.app.KeyguardManager
+              import android.app.Notification
+              import android.app.NotificationChannel
+              import android.app.NotificationManager
+              import android.app.PendingIntent
+              import android.content.Context
+              import android.content.Intent
+              import android.media.AudioAttributes
+              import android.media.RingtoneManager
+              import android.os.Build
+              import android.os.PowerManager
+              import android.provider.Settings
+              import androidx.annotation.Keep
+              import androidx.core.app.NotificationCompat
+              import com.onesignal.notifications.INotificationReceivedEvent
+              import com.onesignal.notifications.INotificationServiceExtension
+
+              @Keep
+              class NotificationServiceExtension : INotificationServiceExtension {
+                  override fun onNotificationReceived(event: INotificationReceivedEvent) {
+                      val context = event.context
+                      val data = event.notification.additionalData ?: return
+                      val kind = data.optString("kind", "")
+
+                      if (kind == "cancel_message_notification") {
+                          val messageId = data.optString("messageId", "")
+                          if (messageId.isNotEmpty()) {
+                              val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                              nm.cancel(messageId.hashCode() and 0x7fffffff)
+                          }
+                          event.preventDefault(true)
+                          return
+                      }
+
+                      if (kind == "cancel_call_notification") {
+                          val callId = data.optString("callId", "")
+                          if (callId.isNotEmpty()) {
+                              val notifId = (callId.hashCode() and 0x7fffffff).let { if (it == 0) 991001 else it }
+                              val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                              nm.cancel(notifId)
+                              IncomingCallActivity.dismissIfOpen(callId)
+                          }
+                          event.preventDefault(true)
+                          return
+                      }
+
+                      if (kind != "incoming_call") return
+
+                      event.preventDefault(true)
+
+                      val callId = data.optString("callId", "")
+                      if (callId.isEmpty()) return
+                      val chatId = data.optString("chatId", "")
+                      val callerName = data.optString("callerName", "Adam Chat").ifBlank { "Adam Chat" }
+                      val callType = data.optString("callType", "voice")
+                      val avatarUrl = data.optString("senderAvatarUrl", "")
+                      val appOrigin = data.optString(
+                          "appOrigin",
+                          "https://ais-pre-vbjtpeobjqnrbhuqhxaz3c-474035941835.europe-west2.run.app"
+                      ).ifBlank { "https://ais-pre-vbjtpeobjqnrbhuqhxaz3c-474035941835.europe-west2.run.app" }
+                      val calleeName = data.optString("calleeName", "Adam Chat").ifBlank { "Adam Chat" }
+                      val rejectToken = data.optString("rejectToken", "")
+                      val notifId = (callId.hashCode() and 0x7fffffff).let { if (it == 0) 991001 else it }
+
+                      try {
+                          val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                          if (!pm.isInteractive) {
+                              @Suppress("DEPRECATION")
+                              val wl = pm.newWakeLock(
+                                  PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                                      PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                                      PowerManager.ON_AFTER_RELEASE,
+                                  "AdamChat:IncomingCallWake"
+                              )
+                              wl.acquire(5_000L)
+                          }
+                      } catch (_: Exception) {
+                      }
+
+                      val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      val channelId = "adam_chat_calls"
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          if (nm.getNotificationChannel(channelId) == null) {
+                              val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                              val attrs = AudioAttributes.Builder()
+                                  .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                  .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                  .build()
+                              val channel = NotificationChannel(
+                                  channelId,
+                                  "مكالمات Adam Chat الواردة",
+                                  NotificationManager.IMPORTANCE_HIGH
+                              ).apply {
+                                  description = "تنبيهات المكالمات الصوتية والفيديو الواردة مع شاشة كاملة على شاشة القفل"
+                                  enableVibration(true)
+                                  setBypassDnd(true)
+                                  lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                                  setSound(ringtoneUri, attrs)
+                              }
+                              nm.createNotificationChannel(channel)
+                          }
+                      }
+
+                      val fullScreenIntent = Intent(context, IncomingCallActivity::class.java).apply {
+                          flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                              Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                              Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                              Intent.FLAG_ACTIVITY_NO_USER_ACTION
+                          putExtra("callId", callId)
+                          putExtra("chatId", chatId)
+                          putExtra("callerName", callerName)
+                          putExtra("callType", callType)
+                          putExtra("senderAvatarUrl", avatarUrl)
+                          putExtra("appOrigin", appOrigin)
+                          putExtra("calleeName", calleeName)
+                          putExtra("rejectToken", rejectToken)
+                          putExtra("notifId", notifId)
+                      }
+                      val fullScreenPendingIntent = PendingIntent.getActivity(
+                          context,
+                          notifId,
+                          fullScreenIntent,
+                          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                      )
+
+                      val acceptIntent = Intent(context, CallActionReceiver::class.java).apply {
+                          action = CallActionReceiver.ACTION_ACCEPT
+                          putExtra("callId", callId)
+                          putExtra("chatId", chatId)
+                          putExtra("notifId", notifId)
+                      }
+                      val acceptPending = PendingIntent.getBroadcast(
+                          context,
+                          notifId + 1,
+                          acceptIntent,
+                          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                      )
+
+                      val declineIntent = Intent(context, CallActionReceiver::class.java).apply {
+                          action = CallActionReceiver.ACTION_DECLINE
+                          putExtra("callId", callId)
+                          putExtra("chatId", chatId)
+                          putExtra("appOrigin", appOrigin)
+                          putExtra("calleeName", calleeName)
+                          putExtra("rejectToken", rejectToken)
+                          putExtra("notifId", notifId)
+                      }
+                      val declinePending = PendingIntent.getBroadcast(
+                          context,
+                          notifId + 2,
+                          declineIntent,
+                          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                      )
+
+                      val smallIconRes = context.resources.getIdentifier(
+                          "ic_stat_onesignal_default",
+                          "drawable",
+                          context.packageName
+                      ).let { if (it != 0) it else android.R.drawable.sym_call_incoming }
+
+                      val subtitle = if (callType == "video") "📹 مكالمة فيديو واردة..." else "📞 مكالمة صوتية واردة..."
+
+                      val builder = NotificationCompat.Builder(context, channelId)
+                          .setSmallIcon(smallIconRes)
+                          .setColor(0xFF7C3AED.toInt())
+                          .setContentTitle(callerName)
+                          .setContentText(subtitle)
+                          .setPriority(NotificationCompat.PRIORITY_MAX)
+                          .setCategory(NotificationCompat.CATEGORY_CALL)
+                          .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                          .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                          .setOngoing(true)
+                          .setAutoCancel(false)
+                          .setTimeoutAfter(45_000L)
+                          .setContentIntent(fullScreenPendingIntent)
+                          .setFullScreenIntent(fullScreenPendingIntent, true)
+                          .addAction(0, "✅ قبول", acceptPending)
+                          .addAction(0, "❌ رفض", declinePending)
+
+                      nm.notify(notifId, builder.build())
+
+                      // Direct launch fallback when overlay permission is granted (works even if screen is unlocked or OEM blocks FSI)
+                      val canDrawOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                          (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(context))
+                      val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                      val pmCheck = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                      val screenLocked = (km?.isKeyguardLocked == true) || (pmCheck?.isInteractive == false)
+                      val canFsi = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || nm.canUseFullScreenIntent()
+
+                      if (canDrawOverlay || (screenLocked && canFsi)) {
+                          try {
+                              context.startActivity(fullScreenIntent)
+                          } catch (_: Exception) {
+                          }
+                      }
+                  }
+              }
+          ''')
+
+          write_kt('CallActionReceiver.kt', '''
+              package com.adamchat.adam_chat_flutter
+
+              import android.app.NotificationManager
+              import android.content.BroadcastReceiver
+              import android.content.Context
+              import android.content.Intent
+              import org.json.JSONObject
+              import java.net.HttpURLConnection
+              import java.net.URL
+
+              object CallRejectReporter {
+                  fun reportDeclineAsync(
+                      appOrigin: String,
+                      callId: String,
+                      chatId: String,
+                      calleeName: String,
+                      rejectToken: String,
+                      onDone: (() -> Unit)? = null
+                  ) {
+                      if (callId.isEmpty() || rejectToken.isEmpty()) {
+                          onDone?.invoke()
+                          return
+                      }
+                      val baseUrl = appOrigin.trimEnd('/').ifBlank {
+                          "https://ais-pre-vbjtpeobjqnrbhuqhxaz3c-474035941835.europe-west2.run.app"
+                      }
+                      Thread {
+                          try {
+                              val url = URL("$baseUrl/api/calls/reject-push")
+                              val conn = (url.openConnection() as HttpURLConnection).apply {
+                                  requestMethod = "POST"
+                                  connectTimeout = 6000
+                                  readTimeout = 6000
+                                  doOutput = true
+                                  setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                              }
+                              val payload = JSONObject().apply {
+                                  put("callId", callId)
+                                  put("chatId", chatId)
+                                  put("calleeName", calleeName.ifBlank { "Adam Chat" })
+                                  put("rejectToken", rejectToken)
+                              }.toString()
+                              conn.outputStream.use { os ->
+                                  os.write(payload.toByteArray(Charsets.UTF_8))
+                              }
+                              conn.responseCode
+                              conn.disconnect()
+                          } catch (_: Exception) {
+                          } finally {
+                              onDone?.invoke()
+                          }
+                      }.start()
+                  }
+              }
+
+              class CallActionReceiver : BroadcastReceiver() {
+                  companion object {
+                      const val ACTION_ACCEPT = "com.adamchat.adam_chat_flutter.ACTION_CALL_ACCEPT"
+                      const val ACTION_DECLINE = "com.adamchat.adam_chat_flutter
