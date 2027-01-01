@@ -28,7 +28,7 @@ jobs:
       - name: Create Android platform files
         run: flutter create . --platforms=android --org com.adamchat --project-name adam_chat_flutter
 
-      - name: Set Adam Chat HD Icon & Sound
+      - name: Set Adam Chat Icons & Sound
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq librsvg2-bin imagemagick >/dev/null
@@ -62,6 +62,19 @@ jobs:
             done
           fi
 
+          # White chat bubble status bar icon (replaces OneSignal paper plane)
+          cat > /tmp/adam_stat_icon.svg << 'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+            <path d="M48 16 C27.5 16 12 29.5 12 46.5 C12 56.2 16.9 64.9 24.7 70.6 C23.3 75.5 20.6 79.8 20.5 79.9 C19.8 81 20.1 82.4 21.1 83.2 C22.1 84 23.6 83.9 24.5 83.1 C32.3 76 41.3 75.8 45.6 76 C46.4 76 47.2 76 48 76 C68.5 76 84 62.5 84 45.5 C84 28.5 68.5 16 48 16 Z" fill="#ffffff"/>
+          </svg>
+          EOF
+          for pair in "drawable-mdpi:24" "drawable-hdpi:36" "drawable-xhdpi:48" "drawable-xxhdpi:72" "drawable-xxxhdpi:96"; do
+            folder="${pair%%:*}"
+            size="${pair##*:}"
+            mkdir -p "android/app/src/main/res/$folder"
+            rsvg-convert -w "$size" -h "$size" /tmp/adam_stat_icon.svg -o "android/app/src/main/res/$folder/ic_stat_onesignal_default.png"
+          done
+
           mkdir -p android/app/src/main/res/raw
           if [ -f "custom_sound_1.mp3" ]; then
             cp custom_sound_1.mp3 android/app/src/main/res/raw/custom_sound_1.mp3
@@ -69,11 +82,12 @@ jobs:
             curl -fsSL "https://ais-pre-vbjtpeobjqnrbhuqhxaz3c-474035941835.europe-west2.run.app/sounds/custom_sound_1.mp3" -o android/app/src/main/res/raw/custom_sound_1.mp3 || true
           fi
 
-      - name: Configure Android name & permissions
+      - name: Configure Android Edge-to-Edge, Name & Permissions
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's/android:label="[^"]*"/android:label="Adam Chat"/' "$MANIFEST"
           python3 - << 'PY'
+          import os
           p = "android/app/src/main/AndroidManifest.xml"
           with open(p, "r", encoding="utf-8") as f:
               txt = f.read()
@@ -94,8 +108,35 @@ jobs:
           )
           if inject:
               txt = txt.replace("<application", inject + "\n    <application", 1)
+          if "com.onesignal.NotificationAccentColor.DEFAULT" not in txt:
+              meta = '        <meta-data android:name="com.onesignal.NotificationAccentColor.DEFAULT" android:value="FF7C3AED"/>\n    </application>'
+              txt = txt.replace("</application>", meta, 1)
           with open(p, "w", encoding="utf-8") as f:
               f.write(txt)
+
+          # Force true edge-to-edge even behind camera punch-hole cutout (no black top bar)
+          for sp in [
+              "android/app/src/main/res/values/styles.xml",
+              "android/app/src/main/res/values-night/styles.xml",
+              "android/app/src/main/res/values-v31/styles.xml",
+          ]:
+              if not os.path.exists(sp):
+                  continue
+              with open(sp, "r", encoding="utf-8") as f:
+                  s = f.read()
+              items = []
+              if "windowLayoutInDisplayCutoutMode" not in s:
+                  items.append('        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>')
+              if "statusBarColor" not in s:
+                  items.append('        <item name="android:statusBarColor">@android:color/transparent</item>')
+              if "navigationBarColor" not in s:
+                  items.append('        <item name="android:navigationBarColor">@android:color/transparent</item>')
+              if items:
+                  idx = s.rfind("</style>")
+                  if idx != -1:
+                      s = s[:idx] + "\n".join(items) + "\n    " + s[idx:]
+                      with open(sp, "w", encoding="utf-8") as f:
+                          f.write(s)
           PY
 
       - name: Get packages
