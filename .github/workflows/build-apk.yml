@@ -8,92 +8,104 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Flutter
+      - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: stable
-          flutter-version: '3.27.4'
+          flutter-version: '3.24.5'
+          channel: 'stable'
 
-      - name: Create & configure Android project
+      - name: Create Android platform files
+        run: flutter create . --platforms=android --org com.adamchat --project-name adam_chat_flutter
+
+      - name: Set Adam Chat HD Icon & Sound
         run: |
-          flutter create --org com.adamchat --project-name adam_chat_flutter --platforms android /tmp/build_app
-          cp pubspec.yaml /tmp/build_app/pubspec.yaml
-          mkdir -p /tmp/build_app/lib /tmp/build_app/android/app/src/main/res/raw
-          cp lib/main.dart /tmp/build_app/lib/main.dart
-          if [ -f custom_sound_1.mp3 ]; then
-            cp custom_sound_1.mp3 /tmp/build_app/android/app/src/main/res/raw/custom_sound_1.mp3
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq librsvg2-bin imagemagick >/dev/null
+
+          if [ -f "icon.png" ]; then
+            for pair in "mipmap-mdpi:48" "mipmap-hdpi:72" "mipmap-xhdpi:96" "mipmap-xxhdpi:144" "mipmap-xxxhdpi:192"; do
+              folder="${pair%%:*}"
+              size="${pair##*:}"
+              mkdir -p "android/app/src/main/res/$folder"
+              convert icon.png -resize "${size}x${size}!" "android/app/src/main/res/$folder/ic_launcher.png"
+            done
+          else
+            cat > /tmp/adam_icon.svg << 'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+            <defs>
+              <linearGradient id="purpleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#9333ea" />
+                <stop offset="50%" stop-color="#7c3aed" />
+                <stop offset="100%" stop-color="#6366f1" />
+              </linearGradient>
+            </defs>
+            <rect x="0" y="0" width="512" height="512" fill="url(#purpleGrad)" />
+            <path d="M256 128 C175.37 128 110 185.26 110 256 C110 293.44 128.2 326.68 157.17 349.52 C152.02 368.18 141.6 384.62 141.25 385.19 C138.86 389.02 139.69 394.04 143.19 396.91 C146.69 399.78 151.78 399.64 155.12 396.58 C185.39 368.9 220.89 368.21 237.28 368.79 C243.43 368.93 249.67 369 256 369 C336.63 369 402 311.74 402 241 C402 170.26 336.63 128 256 128 Z" fill="none" stroke="#ffffff" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          EOF
+            for pair in "mipmap-mdpi:48" "mipmap-hdpi:72" "mipmap-xhdpi:96" "mipmap-xxhdpi:144" "mipmap-xxxhdpi:192"; do
+              folder="${pair%%:*}"
+              size="${pair##*:}"
+              mkdir -p "android/app/src/main/res/$folder"
+              rsvg-convert -w "$size" -h "$size" /tmp/adam_icon.svg -o "android/app/src/main/res/$folder/ic_launcher.png"
+            done
           fi
+
+          mkdir -p android/app/src/main/res/raw
+          if [ -f "custom_sound_1.mp3" ]; then
+            cp custom_sound_1.mp3 android/app/src/main/res/raw/custom_sound_1.mp3
+          else
+            curl -fsSL "https://ais-pre-vbjtpeobjqnrbhuqhxaz3c-474035941835.europe-west2.run.app/sounds/custom_sound_1.mp3" -o android/app/src/main/res/raw/custom_sound_1.mp3 || true
+          fi
+
+      - name: Configure Android name & permissions
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/android:label="[^"]*"/android:label="Adam Chat"/' "$MANIFEST"
           python3 - << 'PY'
-          import os, re
-
-          manifest = "/tmp/build_app/android/app/src/main/AndroidManifest.xml"
-          m = open(manifest).read()
-          perms = "\n".join([
-            '    <uses-permission android:name="android.permission.INTERNET"/>',
-            '    <uses-permission android:name="android.permission.RECORD_AUDIO"/>',
-            '    <uses-permission android:name="android.permission.CAMERA"/>',
-            '    <uses-permission android:name="android.permission.WAKE_LOCK"/>',
-            '    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>',
-            '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>',
-            '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>',
-            '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',
-            '    <uses-permission android:name="android.permission.VIBRATE"/>',
-          ])
-          m = m.replace("<application", perms + "\n    <application", 1)
-          m = re.sub(r'android:label="[^"]*"', 'android:label="Adam Chat"', m, count=1)
-          m = m.replace(
-            'android:name=".MainActivity"',
-            'android:name=".MainActivity"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"',
-            1
+          p = "android/app/src/main/AndroidManifest.xml"
+          with open(p, "r", encoding="utf-8") as f:
+              txt = f.read()
+          perms = [
+              "android.permission.INTERNET",
+              "android.permission.CAMERA",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.USE_FULL_SCREEN_INTENT",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.VIBRATE",
+              "android.permission.WAKE_LOCK",
+          ]
+          inject = "\n".join(
+              f'    <uses-permission android:name="{perm}"/>'
+              for perm in perms if perm not in txt
           )
-          open(manifest, "w").write(m)
-
-          g_groovy = "/tmp/build_app/android/app/build.gradle"
-          g_kts = "/tmp/build_app/android/app/build.gradle.kts"
-          if os.path.exists(g_groovy):
-            g = open(g_groovy).read()
-            g = re.sub(r'minSdk\s*=\s*\S+|minSdkVersion\s+\S+', 'minSdk = 24', g)
-            g = re.sub(r'compileSdk\s*=\s*\S+|compileSdkVersion\s+\S+', 'compileSdk = 35', g)
-            g = re.sub(r'targetSdk\s*=\s*\S+|targetSdkVersion\s+\S+', 'targetSdk = 35', g)
-            g = g.replace(
-              "compileOptions {",
-              "compileOptions {\n        coreLibraryDesugaringEnabled true",
-              1
-            )
-            g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
-            open(g_groovy, "w").write(g)
-          elif os.path.exists(g_kts):
-            g = open(g_kts).read()
-            g = re.sub(r'minSdk\s*=\s*\S+', 'minSdk = 24', g)
-            g = re.sub(r'compileSdk\s*=\s*\S+', 'compileSdk = 35', g)
-            g = re.sub(r'targetSdk\s*=\s*\S+', 'targetSdk = 35', g)
-            g = g.replace(
-              "compileOptions {",
-              "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
-              1
-            )
-            g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
-            open(g_kts, "w").write(g)
+          if inject:
+              txt = txt.replace("<application", inject + "\n    <application", 1)
+          with open(p, "w", encoding="utf-8") as f:
+              f.write(txt)
           PY
 
+      - name: Get packages
+        run: flutter pub get
+
       - name: Build APK
-        working-directory: /tmp/build_app
-        run: |
-          flutter pub get
-          flutter build apk --release
+        run: flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Adam-Chat-APK
-          path: /tmp/build_app/build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-release.apk
