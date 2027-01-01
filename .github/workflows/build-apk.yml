@@ -1,0 +1,99 @@
+name: Build Adam Chat APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.27.4'
+
+      - name: Create & configure Android project
+        run: |
+          flutter create --org com.adamchat --project-name adam_chat_flutter --platforms android /tmp/build_app
+          cp pubspec.yaml /tmp/build_app/pubspec.yaml
+          mkdir -p /tmp/build_app/lib /tmp/build_app/android/app/src/main/res/raw
+          cp lib/main.dart /tmp/build_app/lib/main.dart
+          if [ -f custom_sound_1.mp3 ]; then
+            cp custom_sound_1.mp3 /tmp/build_app/android/app/src/main/res/raw/custom_sound_1.mp3
+          fi
+          python3 - << 'PY'
+          import os, re
+
+          manifest = "/tmp/build_app/android/app/src/main/AndroidManifest.xml"
+          m = open(manifest).read()
+          perms = "\n".join([
+            '    <uses-permission android:name="android.permission.INTERNET"/>',
+            '    <uses-permission android:name="android.permission.RECORD_AUDIO"/>',
+            '    <uses-permission android:name="android.permission.CAMERA"/>',
+            '    <uses-permission android:name="android.permission.WAKE_LOCK"/>',
+            '    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>',
+            '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>',
+            '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>',
+            '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',
+            '    <uses-permission android:name="android.permission.VIBRATE"/>',
+          ])
+          m = m.replace("<application", perms + "\n    <application", 1)
+          m = re.sub(r'android:label="[^"]*"', 'android:label="Adam Chat"', m, count=1)
+          m = m.replace(
+            'android:name=".MainActivity"',
+            'android:name=".MainActivity"\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"',
+            1
+          )
+          open(manifest, "w").write(m)
+
+          g_groovy = "/tmp/build_app/android/app/build.gradle"
+          g_kts = "/tmp/build_app/android/app/build.gradle.kts"
+          if os.path.exists(g_groovy):
+            g = open(g_groovy).read()
+            g = re.sub(r'minSdk\s*=\s*\S+|minSdkVersion\s+\S+', 'minSdk = 24', g)
+            g = re.sub(r'compileSdk\s*=\s*\S+|compileSdkVersion\s+\S+', 'compileSdk = 35', g)
+            g = re.sub(r'targetSdk\s*=\s*\S+|targetSdkVersion\s+\S+', 'targetSdk = 35', g)
+            g = g.replace(
+              "compileOptions {",
+              "compileOptions {\n        coreLibraryDesugaringEnabled true",
+              1
+            )
+            g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
+            open(g_groovy, "w").write(g)
+          elif os.path.exists(g_kts):
+            g = open(g_kts).read()
+            g = re.sub(r'minSdk\s*=\s*\S+', 'minSdk = 24', g)
+            g = re.sub(r'compileSdk\s*=\s*\S+', 'compileSdk = 35', g)
+            g = re.sub(r'targetSdk\s*=\s*\S+', 'targetSdk = 35', g)
+            g = g.replace(
+              "compileOptions {",
+              "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+              1
+            )
+            g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+            open(g_kts, "w").write(g)
+          PY
+
+      - name: Build APK
+        working-directory: /tmp/build_app
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Adam-Chat-APK
+          path: /tmp/build_app/build/app/outputs/flutter-apk/app-release.apk
