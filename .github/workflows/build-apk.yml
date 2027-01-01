@@ -104,6 +104,21 @@ jobs:
       - name: Build APK
         run: flutter build apk --release
 
+      - name: Print APK SHA-1 for Firebase Google Sign-In
+        run: |
+          SHA1=""
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            SHA1=$("$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk 2>/dev/null | grep -i "SHA-1 digest" | head -n1 | sed 's/.*digest:[[:space:]]*//' | tr '[:lower:]' '[:upper:]' | sed 's/\(..\)/\1:/g; s/:$//' || true)
+          fi
+          if [ -z "$SHA1" ]; then
+            SHA1=$(keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk 2>/dev/null | grep -i "SHA1:" | head -n1 | sed 's/.*SHA1:[[:space:]]*//' || true)
+          fi
+          echo "### Firebase Android Google Sign-In Info" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Package name: \`com.adamchat.adam_chat_flutter\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA-1: \`${SHA1:-unavailable}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "SHA-1 = ${SHA1:-unavailable}"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
