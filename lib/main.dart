@@ -37,6 +37,7 @@ final GoogleSignIn _googleSignIn = GoogleSignIn(
 final FlutterLocalNotificationsPlugin _localNotifications =
     FlutterLocalNotificationsPlugin();
 
+// Pending call action queued when app opens from a killed-state notification tap
 Map<String, String>? _pendingCallAction;
 void Function(Map<String, String> action)? _onCallActionDispatch;
 
@@ -184,6 +185,7 @@ Future<void> main() async {
       return;
     }
 
+    // Show message with custom white Adam Chat bubble icon + custom sound
     final title = (event.notification.title ?? 'Adam Chat').trim();
     final body = (event.notification.body ?? '').trim();
     final messageId = (data['messageId'] ?? '').toString();
@@ -249,6 +251,8 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
   StreamSubscription<CallEvent?>? _callSub;
   bool _popupOpen = false;
   bool _webReady = false;
+  bool _showNativeKeyboard = false;
+  bool _nativeKbHasText = false;
 
   @override
   void initState() {
@@ -256,6 +260,15 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
     Permission.notification.request();
     _onCallActionDispatch = _dispatchToWeb;
     _listenToCallKitEvents();
+  }
+
+  void _sendKbEvent(String type, {String text = ''}) {
+    final safeType = jsonEncode(type);
+    final safeText = jsonEncode(text);
+    _webController?.evaluateJavascript(
+      source:
+          "window.dispatchEvent(new CustomEvent('adam-native-kb',{detail:{type:$safeType,text:$safeText}}));",
+    );
   }
 
   void _dispatchToWeb(Map<String, String> payload) {
@@ -384,6 +397,11 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
         canPop: false,
         onPopInvokedWithResult: (didPop, _) async {
           if (didPop) return;
+          if (_showNativeKeyboard) {
+            setState(() => _showNativeKeyboard = false);
+            _sendKbEvent('close');
+            return;
+          }
           final canGoBack = await _webController?.canGoBack() ?? false;
           if (canGoBack) {
             await _webController?.goBack();
@@ -393,84 +411,154 @@ class _AdamChatWebShellState extends State<AdamChatWebShell> {
         },
         child: Scaffold(
           backgroundColor: Colors.transparent,
-          body: InAppWebView(
-            initialUrlRequest: URLRequest(url: WebUri(kAdamChatUrl)),
-            initialSettings: InAppWebViewSettings(
-              javaScriptEnabled: true,
-              javaScriptCanOpenWindowsAutomatically: true,
-              supportMultipleWindows: true,
-              mediaPlaybackRequiresUserGesture: false,
-              allowsInlineMediaPlayback: true,
-              useHybridComposition: false,
-              hardwareAcceleration: true,
-              domStorageEnabled: true,
-              databaseEnabled: true,
-              thirdPartyCookiesEnabled: true,
-              sharedCookiesEnabled: true,
-              cacheEnabled: true,
-              cacheMode: CacheMode.LOAD_DEFAULT,
-              userAgent: kChromeMobileUA,
-            ),
-            onWebViewCreated: (controller) {
-              _webController = controller;
-              controller.addJavaScriptHandler(
-                handlerName: 'loginOneSignal',
-                callback: (args) async {
-                  if (args.isNotEmpty) {
-                    final uid = args.first.toString().trim();
-                    if (uid.isNotEmpty) {
-                      await OneSignal.login(uid);
-                    }
-                  }
-                  return {'ok': true};
-                },
-              );
-              controller.addJavaScriptHandler(
-                handlerName: 'logoutOneSignal',
-                callback: (_) async {
-                  await OneSignal.logout();
-                  return {'ok': true};
-                },
-              );
-              controller.addJavaScriptHandler(
-                handlerName: 'nativeGoogleSignIn',
-                callback: (_) async {
-                  try {
-                    await _googleSignIn.signOut();
-                    final account = await _googleSignIn.signIn();
-                    if (account == null) {
-                      return {'cancelled': true};
-                    }
-                    final tokens = await account.authentication;
-                    return {
-                      'idToken': tokens.idToken,
-                      'accessToken': tokens.accessToken,
-                      'email': account.email,
-                      'displayName': account.displayName,
-                    };
-                  } catch (e) {
-                    return {'error': e.toString()};
-                  }
-                },
-              );
-            },
-            onLoadStop: (_, __) {
-              _webReady = true;
-              _flushPendingCallAction();
-            },
-            onCreateWindow: (controller, createWindowAction) async {
-              unawaited(_openInAppAuthPopup(createWindowAction));
-              return true;
-            },
-            onPermissionRequest: (controller, request) async {
-              return PermissionResponse(
-                resources: request.resources,
-                action: PermissionResponseAction.GRANT,
-              );
-            },
+          body: Column(
+            children: [
+              Expanded(
+                child: InAppWebView(
+                  initialUrlRequest: URLRequest(url: WebUri(kAdamChatUrl)),
+                  initialSettings: InAppWebViewSettings(
+                    javaScriptEnabled: true,
+                    javaScriptCanOpenWindowsAutomatically: true,
+                    supportMultipleWindows: true,
+                    mediaPlaybackRequiresUserGesture: false,
+                    allowsInlineMediaPlayback: true,
+                    useHybridComposition: false,
+                    hardwareAcceleration: true,
+                    domStorageEnabled: true,
+                    databaseEnabled: true,
+                    thirdPartyCookiesEnabled: true,
+                    sharedCookiesEnabled: true,
+                    cacheEnabled: true,
+                    cacheMode: CacheMode.LOAD_DEFAULT,
+                    userAgent: kChromeMobileUA,
+                  ),
+                  onWebViewCreated: (controller) {
+                    _webController = controller;
+                    controller.addJavaScriptHandler(
+                      handlerName: 'setNativeKeyboardVisible',
+                      callback: (args) {
+                        final visible = args.isNotEmpty && args.first == true;
+                        final hasText = args.length > 1 && args[1] == true;
+                        if (mounted) {
+                          setState(() {
+                            _showNativeKeyboard = visible;
+                            _nativeKbHasText = hasText;
+                          });
+                        }
+                        return {'ok': true, 'native': true};
+                      },
+                    );
+                    controller.addJavaScriptHandler(
+                      handlerName: 'setNativeKeyboardHasText',
+                      callback: (args) {
+                        final hasText = args.isNotEmpty && args.first == true;
+                        if (mounted && hasText != _nativeKbHasText) {
+                          setState(() => _nativeKbHasText = hasText);
+                        }
+                        return {'ok': true};
+                      },
+                    );
+                    controller.addJavaScriptHandler(
+                      handlerName: 'loginOneSignal',
+                      callback: (args) async {
+                        if (args.isNotEmpty) {
+                          final uid = args.first.toString().trim();
+                          if (uid.isNotEmpty) {
+                            await OneSignal.login(uid);
+                          }
+                        }
+                        return {'ok': true};
+                      },
+                    );
+                    controller.addJavaScriptHandler(
+                      handlerName: 'logoutOneSignal',
+                      callback: (_) async {
+                        await OneSignal.logout();
+                        return {'ok': true};
+                      },
+                    );
+                    controller.addJavaScriptHandler(
+                      handlerName: 'nativeGoogleSignIn',
+                      callback: (_) async {
+                        try {
+                          await _googleSignIn.signOut();
+                          final account = await _googleSignIn.signIn();
+                          if (account == null) {
+                            return {'cancelled': true};
+                          }
+                          final tokens = await account.authentication;
+                          return {
+                            'idToken': tokens.idToken,
+                            'accessToken': tokens.accessToken,
+                            'email': account.email,
+                            'displayName': account.displayName,
+                          };
+                        } catch (e) {
+                          return {'error': e.toString()};
+                        }
+                      },
+                    );
+                  },
+                  onLoadStop: (_, __) {
+                    _webReady = true;
+                    _flushPendingCallAction();
+                  },
+                  onCreateWindow: (controller, createWindowAction) async {
+                    unawaited(_openInAppAuthPopup(createWindowAction));
+                    return true;
+                  },
+                  onPermissionRequest: (controller, request) async {
+                    return PermissionResponse(
+                      resources: request.resources,
+                      action: PermissionResponseAction.GRANT,
+                    );
+                  },
+                ),
+              ),
+              if (_showNativeKeyboard)
+                AdamChatNativeKeyboard(
+                  hasText: _nativeKbHasText,
+                  onInsert: (text) => _sendKbEvent('insert', text: text),
+                  onBackspace: () => _sendKbEvent('backspace'),
+                  onSend: () => _sendKbEvent('send'),
+                  onClose: () {
+                    setState(() => _showNativeKeyboard = false);
+                    _sendKbEvent('close');
+                  },
+                ),
+            ],
           ),
         ),
       ),
     );
   }
 }
+
+class AdamChatNativeKeyboard extends StatefulWidget {
+  final bool hasText;
+  final void Function(String text) onInsert;
+  final VoidCallback onBackspace;
+  final VoidCallback onSend;
+  final VoidCallback onClose;
+
+  const AdamChatNativeKeyboard({
+    super.key,
+    required this.hasText,
+    required this.onInsert,
+    required this.onBackspace,
+    required this.onSend,
+    required this.onClose,
+  });
+
+  @override
+  State<AdamChatNativeKeyboard> createState() => _AdamChatNativeKeyboardState();
+}
+
+class _AdamChatNativeKeyboardState extends State<AdamChatNativeKeyboard> {
+  String _layout = 'ar'; // 'ar' | 'en' | 'num'
+  bool _shift = false;
+  Timer? _delayTimer;
+  Timer? _repeatTimer;
+
+  static const List<String> _quickItems = [
+    'أ', 'إ', 'آ', '؟', '!', '😀', '😂', '❤️', '🔥', '👍', '
