@@ -299,8 +299,8 @@ jobs:
                           .setTimeoutAfter(45_000L)
                           .setContentIntent(fullScreenPendingIntent)
                           .setFullScreenIntent(fullScreenPendingIntent, true)
-                          .addAction(0, "✅ قبول", acceptPending)
-                          .addAction(0, "❌ رفض", declinePending)
+                          .addAction(0, "Accepted ✅", acceptPending)
+                          .addAction(0, "❌ to reject", declinePending)
 
                       nm.notify(notifId, builder.build())
 
